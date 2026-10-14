@@ -1,6 +1,7 @@
 -- "Open with..." for the snacks explorer / file picker.
 -- `o` opens the selected file(s) with the system default application;
 -- `O` opens a menu of the desktop applications registered for that file type.
+-- `D` opens a PDF or markdown file in just-doc, for commenting.
 
 local M = {}
 
@@ -184,6 +185,44 @@ function M.open_default(files, edit)
   end
 end
 
+--- The file just-doc should open for `f`: a PDF or markdown file itself, or
+--- the PDF built from a LaTeX or typst source next to it.
+local function just_doc_file(f)
+  local ext = (f:match("%.([^./]+)$") or ""):lower()
+  if ext == "pdf" or ext == "md" or ext == "markdown" then
+    return f
+  end
+  if ext == "tex" or ext == "typ" then
+    local pdf = f:gsub("%.[^.]+$", ".pdf")
+    if vim.fn.filereadable(pdf) == 1 then
+      return pdf
+    end
+  end
+end
+
+--- Open files in just-doc. The first starts it (or hands over to the one that
+--- runs), so start them one after the other: each later one becomes a tab.
+---@param files string[]
+function M.just_doc(files)
+  if vim.fn.executable("just-doc") == 0 then
+    return vim.notify("just-doc is not installed", vim.log.levels.ERROR)
+  end
+  local docs = {}
+  for _, f in ipairs(files or {}) do
+    local doc = f and f ~= "" and just_doc_file(f)
+    if doc then
+      table.insert(docs, vim.fn.fnamemodify(doc, ":p"))
+    else
+      vim.notify(("just-doc opens PDF and markdown files, not %s"):format(vim.fn.fnamemodify(f or "", ":t")), vim.log.levels.WARN)
+    end
+  end
+  for i, doc in ipairs(docs) do
+    vim.defer_fn(function()
+      spawn({ "just-doc", doc }, "just-doc")
+    end, (i - 1) * 1500)
+  end
+end
+
 --- Show the "Open with" menu for one or more files.
 ---@param files string[]
 function M.open_with(files)
@@ -198,6 +237,14 @@ function M.open_with(files)
 
   ---@type { label: string, run: fun() }[]
   local choices = {}
+  if just_doc_file(files[1]) and vim.fn.executable("just-doc") == 1 then
+    table.insert(choices, {
+      label = "just-doc  (comment)",
+      run = function()
+        M.just_doc(files)
+      end,
+    })
+  end
   for _, id in ipairs(apps_for_mime(mime)) do
     local path = desktop_path(id)
     if path then
@@ -261,6 +308,9 @@ local source = {
     open_with = function(picker, item)
       M.open_with(picker_files(picker, item))
     end,
+    just_doc = function(picker, item)
+      M.just_doc(picker_files(picker, item))
+    end,
     open_default = function(picker, item)
       M.open_default(picker_files(picker, item), function(files)
         -- open in the editor window the picker was called from, never in the
@@ -283,8 +333,14 @@ local source = {
   -- bound on the list window, and on the input window in normal mode, so the
   -- keys work no matter which half of the picker has focus
   win = {
-    list = { keys = { ["o"] = "open_default", ["O"] = "open_with" } },
-    input = { keys = { ["o"] = { "open_default", mode = "n" }, ["O"] = { "open_with", mode = "n" } } },
+    list = { keys = { ["o"] = "open_default", ["O"] = "open_with", ["D"] = "just_doc" } },
+    input = {
+      keys = {
+        ["o"] = { "open_default", mode = "n" },
+        ["O"] = { "open_with", mode = "n" },
+        ["D"] = { "just_doc", mode = "n" },
+      },
+    },
   },
 }
 
@@ -306,6 +362,13 @@ return {
           M.open_with({ vim.api.nvim_buf_get_name(0) })
         end,
         desc = "Open current file with...",
+      },
+      {
+        "<leader>fj",
+        function()
+          M.just_doc({ vim.api.nvim_buf_get_name(0) })
+        end,
+        desc = "Open current file in just-doc",
       },
     },
   },
