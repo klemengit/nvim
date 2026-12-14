@@ -17,3 +17,12 @@ end
 vim.env.NVIM_LISTEN_ADDRESS = sock
 
 vim.opt.swapfile = false
+
+-- herdr "edit scrollback" (Ctrl+Space e) opens a temp file herdr-scrollback-*:
+-- start at the end, where the newest output is.
+vim.api.nvim_create_autocmd("BufWinEnter", {
+  pattern = "*/herdr-scrollback-*",
+  callback = function()
+    vim.schedule(function() vim.cmd("normal! G") end)
+  end,
+})
